@@ -1,0 +1,106 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { buildApp } from "../src/http/app.ts";
+import { MemoryStore } from "../src/store/memory.ts";
+
+const API_KEY = "test-key";
+let clock: Date;
+let app: ReturnType<typeof buildApp>;
+
+beforeEach(() => {
+  clock = new Date("2026-01-01T00:00:00Z");
+  app = buildApp({ store: new MemoryStore(), apiKey: API_KEY, now: () => clock });
+});
+
+const create = (payload: object, apiKey = API_KEY) =>
+  app.inject({ method: "POST", url: "/api/payment-requests", headers: { "x-api-key": apiKey }, payload });
+
+const get = (id: string) =>
+  app.inject({ method: "GET", url: `/api/payment-requests/${id}`, headers: { "x-api-key": API_KEY } });
+
+const payFor = (id: string) =>
+  app.inject({ method: "POST", url: `/api/payment-requests/${id}/pay`, headers: { "x-api-key": API_KEY } });
+
+describe("health and auth", () => {
+  it("answers health checks without a key", async () => {
+    const res = await app.inject({ method: "GET", url: "/healthz" });
+    expect(res.statusCode).toBe(200);
+  });
+
+  it("rejects a missing or wrong key", async () => {
+    const missing = await app.inject({ method: "GET", url: "/api/payment-requests/x" });
+    expect(missing.statusCode).toBe(401);
+    const wrong = await create({ configId: "cfg", value: 100 }, "nope");
+    expect(wrong.statusCode).toBe(401);
+    expect(wrong.json().code).toBe("UNAUTHORIZED");
+  });
+});
+
+describe("create and read", () => {
+  it("creates a request and reads it back", async () => {
+    const res = await create({ configId: "cfg", value: 1250, externalRef: "order-1" });
+    expect(res.statusCode).toBe(201);
+    const pr = res.json();
+    expect(pr).toMatchObject({ configId: "cfg", value: 1250, externalRef: "order-1", status: "new" });
+    expect((await get(pr.id)).json()).toEqual(pr);
+  });
+
+  it.each([
+    ["zero", { configId: "cfg", value: 0 }],
+    ["negative", { configId: "cfg", value: -5 }],
+    ["fractional", { configId: "cfg", value: 10.5 }],
+    ["string", { configId: "cfg", value: "100" }],
+    ["absurd", { configId: "cfg", value: 1e12 }],
+    ["missing configId", { value: 100 }],
+    ["unknown field", { configId: "cfg", value: 100, currency: "NZD" }],
+  ])("rejects a %s body", async (_name, body) => {
+    const res = await create(body);
+    expect(res.statusCode).toBe(400);
+    expect(res.json().code).toBe("VALIDATION_ERROR");
+  });
+
+  it("returns 404 for an unknown id", async () => {
+    const res = await get("does-not-exist");
+    expect(res.statusCode).toBe(404);
+    expect(res.json().code).toBe("PAYMENT_REQUEST_NOT_FOUND");
+  });
+});
+
+describe("idempotency", () => {
+  it("returns the saved response for a repeated key", async () => {
+    const body = { configId: "cfg", value: 100, idempotencyKey: "k1" };
+    const first = await create(body);
+    const second = await create(body);
+    expect(second.statusCode).toBe(201);
+    expect(second.json()).toEqual(first.json());
+  });
+
+  it("rejects the same key with a different body", async () => {
+    await create({ configId: "cfg", value: 100, idempotencyKey: "k1" });
+    const res = await create({ configId: "cfg", value: 200, idempotencyKey: "k1" });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe("IDEMPOTENCY_KEY_REUSED");
+  });
+});
+
+describe("pay and expiry", () => {
+  it("pays a new request once", async () => {
+    const { id } = (await create({ configId: "cfg", value: 100 })).json();
+    const paid = await payFor(id);
+    expect(paid.statusCode).toBe(200);
+    expect(paid.json().status).toBe("paid");
+
+    const again = await payFor(id);
+    expect(again.statusCode).toBe(409);
+    expect(again.json()).toMatchObject({ code: "INVALID_STATE_TRANSITION", status: "paid" });
+  });
+
+  it("expires at read time and cannot be paid after", async () => {
+    const { id } = (await create({ configId: "cfg", value: 100, expirySeconds: 60 })).json();
+    clock = new Date(clock.getTime() + 60_000);
+    expect((await get(id)).json().status).toBe("expired");
+
+    const res = await payFor(id);
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ code: "INVALID_STATE_TRANSITION", status: "expired" });
+  });
+});
