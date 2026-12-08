@@ -25,4 +25,6 @@ export class MemoryStore implements Store {
     this.requests.set(pr.id, pr);
     return true;
   }
+
+  async ping() {}
 }

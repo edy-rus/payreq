@@ -22,4 +22,7 @@ export interface Store {
   // Replaces the request only if its stored status is still `expected`, so two
   // concurrent payments cannot both succeed. Returns false when it was not.
   update(pr: PaymentRequest, expected: Status): Promise<boolean>;
+
+  // Throws when the store cannot serve requests. Used by the readiness check.
+  ping(): Promise<void>;
 }

@@ -1,10 +1,30 @@
 // The only place that reads environment variables. Fails at startup instead
 // of at the first request when something required is missing.
+export type StoreConfig =
+  | { kind: "memory" }
+  | { kind: "dynamodb"; table: string; region: string; endpoint?: string };
+
 export interface Config {
   apiKey: string;
   port: number;
   host: string;
   logLevel: string;
+  store: StoreConfig;
+}
+
+export function loadStoreConfig(env: NodeJS.ProcessEnv = process.env): StoreConfig {
+  const kind = env.STORE ?? "memory";
+  if (kind === "memory") return { kind };
+  if (kind !== "dynamodb") throw new Error("STORE must be memory or dynamodb");
+
+  const region = env.AWS_REGION;
+  if (!region) throw new Error("AWS_REGION is required when STORE is dynamodb");
+  return {
+    kind,
+    table: env.DYNAMODB_TABLE ?? "payreq",
+    region,
+    ...(env.DYNAMODB_ENDPOINT && { endpoint: env.DYNAMODB_ENDPOINT }),
+  };
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -21,5 +41,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     port,
     host: env.HOST ?? "0.0.0.0",
     logLevel: env.LOG_LEVEL ?? "info",
+    store: loadStoreConfig(env),
   };
 }

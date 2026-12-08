@@ -33,7 +33,19 @@ export function buildApp({ store, apiKey, now = () => new Date(), logger = false
     reply.code(404).send({ code: "NOT_FOUND", message: "Route not found" }),
   );
 
+  // Liveness says the process is up. Readiness also checks the store, so a
+  // database outage takes pods out of the Service instead of restarting them.
   app.get("/healthz", async () => ({ status: "ok" }));
+
+  app.get("/readyz", async (request, reply) => {
+    try {
+      await store.ping();
+      return { status: "ok" };
+    } catch (error) {
+      request.log.warn({ err: error }, "store not ready");
+      return reply.code(503).send({ code: "NOT_READY", message: "Store is not reachable" });
+    }
+  });
 
   app.register(
     async (api) => {

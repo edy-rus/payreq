@@ -1,10 +1,11 @@
 import { loadConfig } from "./config.ts";
 import { buildApp } from "./http/app.ts";
+import { DynamoDBStore } from "./store/dynamodb.ts";
 import { MemoryStore } from "./store/memory.ts";
 
 const config = loadConfig();
 const app = buildApp({
-  store: new MemoryStore(),
+  store: config.store.kind === "dynamodb" ? new DynamoDBStore(config.store) : new MemoryStore(),
   apiKey: config.apiKey,
   logger: { level: config.logLevel },
 });

@@ -26,6 +26,18 @@ describe("health and auth", () => {
     expect(res.statusCode).toBe(200);
   });
 
+  it("reports ready when the store answers and not ready when it fails", async () => {
+    expect((await app.inject({ method: "GET", url: "/readyz" })).statusCode).toBe(200);
+
+    const broken = new MemoryStore();
+    broken.ping = async () => {
+      throw new Error("down");
+    };
+    const res = await buildApp({ store: broken, apiKey: API_KEY }).inject({ method: "GET", url: "/readyz" });
+    expect(res.statusCode).toBe(503);
+    expect(res.json().code).toBe("NOT_READY");
+  });
+
   it("rejects a missing or wrong key", async () => {
     const missing = await app.inject({ method: "GET", url: "/api/payment-requests/x" });
     expect(missing.statusCode).toBe(401);
