@@ -11,7 +11,8 @@ All `/api` routes need an `X-Api-Key` header. Errors come back as `{ "code", "me
 | `POST /api/payment-requests` | Create. Body: `configId`, `value` (integer cents), optional `externalRef`, `expirySeconds`, `idempotencyKey` |
 | `GET /api/payment-requests/{id}` | Read, with the status worked out at read time |
 | `POST /api/payment-requests/{id}/pay` | Mark as `paid`. Only allowed while `new` |
-| `GET /healthz` | Health check, no key needed |
+| `GET /healthz` | Liveness: the process is up. No key needed |
+| `GET /readyz` | Readiness: the store answers. No key needed |
 
 | Code | Status | When |
 |---|---|---|
@@ -20,6 +21,7 @@ All `/api` routes need an `X-Api-Key` header. Errors come back as `{ "code", "me
 | `PAYMENT_REQUEST_NOT_FOUND` | 404 | Unknown id |
 | `INVALID_STATE_TRANSITION` | 409 | Paying a request that is `paid` or `expired`. The current `status` is in the body |
 | `IDEMPOTENCY_KEY_REUSED` | 409 | The same `idempotencyKey` with a different body |
+| `NOT_READY` | 503 | From `/readyz` when the store does not answer |
 
 ## How to Run It
 
@@ -36,23 +38,111 @@ curl -X POST localhost:3000/api/payment-requests \
   -d '{"configId":"cfg-1","value":1250,"idempotencyKey":"order-1"}'
 ```
 
-Settings: `API_KEY` (required), `PORT` (default 3000), `HOST` (default 0.0.0.0), `LOG_LEVEL` (default info).
+| Setting | Default | |
+|---|---|---|
+| `API_KEY` | none, required | The key clients send in `X-Api-Key` |
+| `PORT`, `HOST` | `3000`, `0.0.0.0` | |
+| `LOG_LEVEL` | `info` | |
+| `STORE` | `memory` | `memory` or `dynamodb` |
+| `AWS_REGION` | none | Required with `dynamodb` |
+| `DYNAMODB_TABLE` | `payreq` | |
+| `DYNAMODB_ENDPOINT` | none | Only for DynamoDB Local |
 
 Checks: `npm run lint` (ESLint and the type check) and `npm test`.
 
+### With DynamoDB Local
+
+```sh
+docker run -d --name dynamodb -p 8000:8000 amazon/dynamodb-local
+export STORE=dynamodb AWS_REGION=us-east-1 DYNAMODB_ENDPOINT=http://localhost:8000
+export AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local
+npm run db:create
+API_KEY=dev-key npm run dev
+```
+
+With `DYNAMODB_ENDPOINT` set, `npm test` also runs the store tests against DynamoDB Local.
+
+### In Docker
+
+```sh
+docker build -t payreq:dev .
+docker run -p 3000:3000 -e API_KEY=dev-key payreq:dev
+```
+
+### On Kubernetes
+
+The manifests in `deploy/` use the image CI pushes. For a local kind cluster, load a local build and swap the image name:
+
+```sh
+kind create cluster --name payreq
+docker build -t payreq:dev . && kind load docker-image payreq:dev --name payreq
+kubectl kustomize deploy | sed 's|ghcr.io/.*/payreq:main|payreq:dev|' | kubectl apply -f -
+kubectl -n payreq create secret generic payreq --from-literal=API_KEY=dev-key
+kubectl -n payreq rollout status deploy/payreq
+```
+
+The Secret is created by command and never committed.
+
+### Terraform
+
+`infra/` creates the DynamoDB table in a real AWS account: `tofu init`, then `tofu apply -var region=<region>`. CI checks it with `tofu validate` but does not apply it.
+
 ## Decisions and Trade-offs
+
+### The Service
 
 - **TypeScript without a build step.** Node 26 runs `.ts` files directly by removing the types. `tsc` only checks types. This keeps one less moving part in the image and in CI. The cost is that only syntax that can be erased is allowed, so no enums or parameter properties.
 - **Money is integer cents.** Floats cannot hold most decimal amounts exactly. The schema accepts integers from 1 to 100,000,000 (one million in the main unit). A string such as `"100"` is rejected, type coercion is turned off.
 - **Unknown fields are rejected, not dropped.** A typo such as `expiry` instead of `expirySeconds` should fail loudly, not create a request with the default expiry.
 - **Expiry is worked out at read time.** A `new` request past `expiresAt` reads as `expired`. No background job is needed for the answer to be right. The stored status stays `new` until something writes it.
 - **Idempotency saves the whole response with the key.** A retry gets exactly what the first call returned, even if the request has been paid since. The key also stores a SHA-256 fingerprint of the body, so the same key with a different body is refused with 409 instead of quietly returning the wrong request.
-- **The request and its key are saved in one step.** The store interface has a single `create` that writes both or neither, so a crash or two concurrent retries cannot leave a request without its key. In DynamoDB this becomes a conditional transaction.
+- **The request and its key are saved in one step.** The store interface has a single `create` that writes both or neither, so a crash or two concurrent retries cannot leave a request without its key.
 - **Pay is a conditional update.** The store only writes `paid` if the stored status is still `new`, so two concurrent payments cannot both succeed.
 - **The API key is compared in constant time.** Both sides are hashed with SHA-256 and compared with `timingSafeEqual`, so length and content leak nothing through timing. The key is never logged.
-- **The store is in memory for now.** It sits behind an interface so the DynamoDB version can replace it without touching the rules or the routes. Memory data is lost on restart and works for one process only.
-- **Graceful shutdown.** On `SIGTERM` the server finishes requests in flight before it exits, so a rolling update drops nothing.
+- **Graceful shutdown.** On `SIGTERM` the server finishes requests in flight before it exits.
 
-## Not Built Yet
+### The Store
 
-Void with its 24 hour window, refunds, line items, currency, rate limiting and webhooks are outside this part. The health check does not check the store yet, that comes with the DynamoDB store.
+- **DynamoDB with one table.** Payment requests and idempotency keys share one table, told apart by a key prefix (`request#` and `idempotency#`). That lets one `TransactWriteItems` call write both with an `attribute_not_exists` condition on each. Reads use strong consistency, so a pay straight after a create always finds the request.
+- **The same tests for every store.** The store tests run against the memory store always and against DynamoDB Local when an endpoint is set, as in CI. That keeps the two behaving the same.
+- **Short SDK timeouts.** One second to connect and three to answer, so a missing database fails a request quickly instead of holding it open.
+- **What DynamoDB Local does not prove.** It checks the API calls, conditions and transactions. It does not show throttling, IAM permissions, latency or capacity limits.
+
+### Terraform
+
+- **Terraform targets real AWS only.** Since version 5.80 the AWS provider waits after creating a table for a warm throughput status that DynamoDB Local never returns, so `apply` against Local hangs until it times out. The options were to pin an old provider or keep a current one and create the local table another way. I kept the current provider. `npm run db:create` creates the same key schema in DynamoDB Local with the SDK. The cost is that the table shape is written down twice, `infra/main.tf` and `src/store/dynamodb.ts` point at each other so they are changed together.
+- **Point-in-time recovery and deletion protection are on.** Losing a payments table by accident should take more than one command.
+- **No remote state yet.** For a shared setup the state would go in an S3 bucket with locking.
+
+### Container and CI
+
+- **Small attack surface over small size.** The final image has no npm, which removed every high and critical finding (all in npm's bundled `tar`). The image is still about 290 MB, most of it the Node binary. A distroless base would cut that, at the cost of no shell for debugging.
+- **Runs as the `node` user.** The app files stay owned by root, so the process cannot change its own code.
+- **CI fails on high and critical findings that have a fix.** Findings with no fix are left out, there is nothing to do about them yet.
+- **Actions are pinned to commit SHAs.** A moved or hijacked tag cannot change what runs in CI.
+- **Images go to ghcr.io only from `main`.** Pull requests build and scan but do not push. Each push is tagged with the commit SHA and the branch name.
+
+### Kubernetes
+
+- **Separate liveness and readiness.** Liveness only checks the process. Readiness also checks the store, so a database outage takes pods out of the Service instead of restarting them in a loop.
+- **Rolling updates drop nothing.** `maxUnavailable: 0`, a five second `preStop` sleep so the Service stops sending traffic before `SIGTERM`, and graceful shutdown in the app. Tested on kind: 607 requests during a rolling restart, none failed.
+- **Restricted pod security.** The namespace enforces the `restricted` level. The pod runs as a non-root user with a read-only root filesystem, no capabilities and no service account token.
+- **A memory request and limit, no CPU limit.** A CPU limit throttles a Node process without protecting anything else. The memory limit restarts a pod that leaks.
+- **One replica.** With the memory store each pod would hold its own data. More replicas need a shared store first.
+
+## How I Would Run It in Production
+
+- **Rollouts.** CI builds and scans an image per commit. Deploys pin the `sha-` tag, never `main`, through a GitOps tool such as Argo CD, so the cluster always matches the repo and a rollback is a revert.
+- **Secrets.** The API key comes from a secrets manager through External Secrets, not from a command. AWS access uses a role for the service account, so no long-lived AWS keys exist.
+- **Scaling.** With DynamoDB the pods hold no state, so two or more replicas behind a PodDisruptionBudget, with a HorizontalPodAutoscaler on CPU or request rate. DynamoDB on demand scales by itself.
+- **When the store goes down.** Readiness fails, the pods leave the Service and clients get a fast error instead of a hang. Liveness keeps passing, so nothing restarts in a loop. When the store answers again the pods come back by themselves. Clients retry with the same `idempotencyKey`, so no payment request is created twice.
+- **Watching it.** Structured JSON logs already include a request id. Next would be OpenTelemetry traces and metrics, and alerts on error rate and latency rather than on pod restarts.
+
+## What I Would Do With More Time
+
+- Void with its 24 hour window, refunds, line items, currency, rate limiting with `429` and `Retry-After`, and webhooks.
+- Return 503 instead of 500 when the store is down, so clients know a retry is safe.
+- An expiry time on idempotency keys (DynamoDB TTL) so the table does not grow forever.
+- Remote Terraform state, and Terraform for the IAM role the service uses.
+- Dependabot or Renovate to keep the pinned actions, the base image and npm packages current.
+- A kind cluster in CI that deploys the manifests and runs a smoke test.
