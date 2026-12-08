@@ -116,7 +116,7 @@ The Secret is created by command and never committed.
 
 ### Container and CI
 
-- **Small attack surface over small size.** The final image has no npm, which removed every high and critical finding (all in npm's bundled `tar`). The image is still about 290 MB, most of it the Node binary. A distroless base would cut that, at the cost of no shell for debugging.
+- **Small attack surface over small size.** The final image has no npm, which removed every high and critical finding (all in npm's bundled `tar`). The image is 66 MB compressed and 220 MB unpacked. The Node base layer is 177 MB of that, so there is little left to cut. A distroless base would be another moving part for a small gain.
 - **Runs as the `node` user.** The app files stay owned by root, so the process cannot change its own code.
 - **CI fails on high and critical findings that have a fix.** Findings with no fix are left out, there is nothing to do about them yet.
 - **Actions are pinned to commit SHAs.** A moved or hijacked tag cannot change what runs in CI.
