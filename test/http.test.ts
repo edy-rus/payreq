@@ -47,6 +47,27 @@ describe("health and auth", () => {
   });
 });
 
+describe("rate limit", () => {
+  it("returns 429 with Retry-After over the limit and counts only valid keys", async () => {
+    app = buildApp({ store: new MemoryStore(), apiKey: API_KEY, now: () => clock, rateLimitPerMinute: 2 });
+
+    // The plugin adds these headers to every request it counts, so their
+    // absence shows the auth check ran first and the request was not counted.
+    const unauthorized = await create({ configId: "cfg", value: 100 }, "wrong");
+    expect(unauthorized.statusCode).toBe(401);
+    expect(unauthorized.headers["x-ratelimit-limit"]).toBeUndefined();
+
+    expect((await get("x")).statusCode).toBe(404);
+    expect((await get("x")).statusCode).toBe(404);
+
+    const limited = await get("x");
+    expect(limited.statusCode).toBe(429);
+    expect(limited.json().code).toBe("RATE_LIMIT_EXCEEDED");
+    expect(Number(limited.headers["retry-after"])).toBeGreaterThan(0);
+    expect((await app.inject({ method: "GET", url: "/healthz" })).statusCode).toBe(200);
+  });
+});
+
 describe("create and read", () => {
   it("creates a request and reads it back", async () => {
     const res = await create({ configId: "cfg", value: 1250, externalRef: "order-1" });

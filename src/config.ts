@@ -9,6 +9,7 @@ export interface Config {
   port: number;
   host: string;
   logLevel: string;
+  rateLimitPerMinute: number;
   store: StoreConfig;
 }
 
@@ -36,11 +37,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error("PORT must be an integer from 1 to 65535");
   }
 
+  const rateLimitPerMinute = Number(env.RATE_LIMIT_PER_MINUTE ?? 200);
+  if (!Number.isInteger(rateLimitPerMinute) || rateLimitPerMinute < 1) {
+    throw new Error("RATE_LIMIT_PER_MINUTE must be a positive integer");
+  }
+
   return {
     apiKey,
     port,
     host: env.HOST ?? "0.0.0.0",
     logLevel: env.LOG_LEVEL ?? "info",
+    rateLimitPerMinute,
     store: loadStoreConfig(env),
   };
 }

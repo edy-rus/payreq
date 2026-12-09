@@ -14,6 +14,7 @@ new FastifyOtelInstrumentation({ registerOnInitialization: true });
 const app = buildApp({
   store: config.store.kind === "dynamodb" ? new DynamoDBStore(config.store) : new MemoryStore(),
   apiKey: config.apiKey,
+  rateLimitPerMinute: config.rateLimitPerMinute,
   logger: { level: config.logLevel },
 });
 

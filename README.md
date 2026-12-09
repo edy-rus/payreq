@@ -21,6 +21,7 @@ All `/api` routes need an `X-Api-Key` header. Errors come back as `{ "code", "me
 | `PAYMENT_REQUEST_NOT_FOUND` | 404 | Unknown id |
 | `INVALID_STATE_TRANSITION` | 409 | Paying a request that is `paid` or `expired`. The current `status` is in the body |
 | `IDEMPOTENCY_KEY_REUSED` | 409 | The same `idempotencyKey` with a different body |
+| `RATE_LIMIT_EXCEEDED` | 429 | Over the limit for this API key. `Retry-After` says how many seconds to wait |
 | `NOT_READY` | 503 | From `/readyz` when the store does not answer |
 
 ## How to Run It
@@ -43,6 +44,7 @@ curl -X POST localhost:3000/api/payment-requests \
 | `API_KEY` | none, required | The key clients send in `X-Api-Key` |
 | `PORT`, `HOST` | `3000`, `0.0.0.0` | |
 | `LOG_LEVEL` | `info` | |
+| `RATE_LIMIT_PER_MINUTE` | `200` | Per API key, per pod |
 | `STORE` | `memory` | `memory` or `dynamodb` |
 | `AWS_REGION` | none | Required with `dynamodb` |
 | `DYNAMODB_TABLE` | `payreq` | |
@@ -109,6 +111,7 @@ Grafana is then at `localhost:3000`, user `admin`, password `admin`. Traces are 
 - **The request and its key are saved in one step.** The store interface has a single `create` that writes both or neither, so a crash or two concurrent retries cannot leave a request without its key.
 - **Pay is a conditional update.** The store only writes `paid` if the stored status is still `new`, so two concurrent payments cannot both succeed.
 - **The API key is compared in constant time.** Both sides are hashed with SHA-256 and compared with `timingSafeEqual`, so length and content leak nothing through timing. The key is never logged.
+- **Rate limiting per API key, counted in each pod.** `@fastify/rate-limit` with its memory store answers `429` with `RATE_LIMIT_EXCEEDED` and a `Retry-After` header. It covers `/api` only, so probes are never limited. Auth runs first, so a request with a bad key gets `401` and is never counted. Two limits follow from the choices: each pod keeps its own count, so the real limit is about 200 times the replica count, 400 with two pods. And there is one static key today, so "per key" works as one shared limit for every client. An exact limit across pods needs a shared counter such as Redis, one more service to run, not worth it for a limit that only has to stop abuse.
 - **Graceful shutdown.** On `SIGTERM` the server finishes requests in flight before it exits.
 
 ### The Store
@@ -156,11 +159,11 @@ Grafana is then at `localhost:3000`, user `admin`, password `admin`. Traces are 
 - **Secrets.** The API key comes from a secrets manager through External Secrets, not from a command. AWS access uses a role for the service account, so no long-lived AWS keys exist.
 - **Scaling.** With DynamoDB the pods hold no state, so two or more replicas behind a PodDisruptionBudget, with a HorizontalPodAutoscaler on CPU or request rate. DynamoDB on demand scales by itself.
 - **When the store goes down.** Readiness fails, the pods leave the Service and clients get a fast error instead of a hang. Liveness keeps passing, so nothing restarts in a loop. When the store answers again the pods come back by themselves. Clients retry with the same `idempotencyKey`, so no payment request is created twice.
-- **Watching it.** Structured JSON logs already include a request id. Next would be OpenTelemetry traces and metrics, and alerts on error rate and latency rather than on pod restarts.
+- **Watching it.** Structured JSON logs already include a request id. OpenTelemetry traces and metrics with route names already go to Grafana on kind. In production they would go to a managed backend, with alerts on error rate and latency per route rather than on pod restarts.
 
 ## What I Would Do With More Time
 
-- Void with its 24 hour window, refunds, line items, currency, rate limiting with `429` and `Retry-After`, and webhooks.
+- Void with its 24 hour window, refunds, line items, currency, and webhooks.
 - Return 503 instead of 500 when the store is down, so clients know a retry is safe.
 - An expiry time on idempotency keys (DynamoDB TTL) so the table does not grow forever.
 - Remote Terraform state, and Terraform for the IAM role the service uses.
