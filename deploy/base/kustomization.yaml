@@ -6,7 +6,6 @@ resources:
   - configmap.yaml
   - deployment.yaml
   - service.yaml
-  - pdb.yaml
 # CI pushes a sha-<commit> tag as well. Pin that tag for a real rollout:
 # kustomize edit set image payreq=ghcr.io/edy-rus/payreq:sha-<commit>
 images:
