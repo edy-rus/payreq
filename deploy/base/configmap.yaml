@@ -3,6 +3,8 @@ kind: ConfigMap
 metadata:
   name: payreq
 data:
-  STORE: memory
+  STORE: dynamodb
+  AWS_REGION: us-east-1
+  DYNAMODB_TABLE: payreq
   LOG_LEVEL: info
   PORT: "3000"

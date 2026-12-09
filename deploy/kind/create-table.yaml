@@ -1,0 +1,30 @@
+# Creates the table with the same script as local development. It retries
+# until DynamoDB Local answers, and running it again changes nothing.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: create-table
+spec:
+  backoffLimit: 10
+  template:
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: create-table
+          image: ghcr.io/edy-rus/payreq
+          command: ["node", "scripts/create-table.ts"]
+          envFrom:
+            - configMapRef:
+                name: payreq
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

@@ -1,0 +1,21 @@
+# The base manifests plus DynamoDB Local, for a local kind cluster.
+# Production drops this overlay and reaches real DynamoDB through an IAM role.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: payreq
+resources:
+  - ../base
+  - dynamodb-local.yaml
+  - create-table.yaml
+configMapGenerator:
+  - name: payreq
+    behavior: merge
+    literals:
+      - DYNAMODB_ENDPOINT=http://dynamodb-local:8000
+      # DynamoDB Local accepts any credentials, the SDK only needs some.
+      - AWS_ACCESS_KEY_ID=local
+      - AWS_SECRET_ACCESS_KEY=local
+images:
+  - name: ghcr.io/edy-rus/payreq
+    newName: payreq
+    newTag: dev

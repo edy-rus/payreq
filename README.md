@@ -71,17 +71,18 @@ docker run -p 3000:3000 -e API_KEY=dev-key payreq:dev
 
 ### On Kubernetes
 
-The manifests in `deploy/` use the image CI pushes. For a local kind cluster, load a local build and swap the image name:
+`deploy/base` holds the manifests for a real cluster, using the image CI pushes and real DynamoDB. `deploy/kind` adds DynamoDB Local and a Job that creates the table, and swaps in a local image:
 
 ```sh
 kind create cluster --name payreq
 docker build -t payreq:dev . && kind load docker-image payreq:dev --name payreq
-kubectl kustomize deploy | sed 's|ghcr.io/.*/payreq:main|payreq:dev|' | kubectl apply -f -
+kubectl apply -f deploy/base/namespace.yaml
 kubectl -n payreq create secret generic payreq --from-literal=API_KEY=dev-key
+kubectl apply -k deploy/kind
 kubectl -n payreq rollout status deploy/payreq
 ```
 
-The Secret is created by command and never committed.
+The Secret is created by command before the pods, and never committed.
 
 ### Terraform
 
@@ -128,7 +129,9 @@ The Secret is created by command and never committed.
 - **Rolling updates drop nothing.** `maxUnavailable: 0`, a five second `preStop` sleep so the Service stops sending traffic before `SIGTERM`, and graceful shutdown in the app. Tested on kind: 607 requests during a rolling restart, none failed.
 - **Restricted pod security.** The namespace enforces the `restricted` level. The pod runs as a non-root user with a read-only root filesystem, no capabilities and no service account token.
 - **A memory request and limit, no CPU limit.** A CPU limit throttles a Node process without protecting anything else. The memory limit restarts a pod that leaks.
-- **One replica.** With the memory store each pod would hold its own data. More replicas need a shared store first.
+- **Two replicas on a shared store.** With the memory store each pod held its own data, so a request created on one pod was not found on the other. Moving to DynamoDB made the pods stateless. The conditional writes already in the store keep two pods from paying the same request or reusing an idempotency key twice. A PodDisruptionBudget keeps one pod serving during a node drain.
+- **DynamoDB Local keeps its data on a volume.** In memory, a restart of the store pod lost the table, and every payreq pod stayed unready until someone recreated it. On a volume the table and its items survive a restart, as they would in real DynamoDB. Tested on kind: a request created before the restart was still there after it, and its idempotency key still worked.
+- **The local table is created by a Job** that runs the same script as local development, so the key schema is not written a third time. The script ships in the image for this, it only runs when `DYNAMODB_ENDPOINT` is set.
 
 ## How I Would Run It in Production
 

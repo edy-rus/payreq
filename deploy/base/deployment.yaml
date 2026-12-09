@@ -5,8 +5,9 @@ metadata:
   labels:
     app.kubernetes.io/name: payreq
 spec:
-  # One replica while the store is in memory. Each pod would have its own data.
-  replicas: 1
+  # The store is DynamoDB, so the pods hold no state and any of them can
+  # answer any request.
+  replicas: 2
   strategy:
     rollingUpdate:
       maxUnavailable: 0

@@ -2,7 +2,6 @@
 node_modules
 coverage
 test
-scripts
 infra
 deploy
 .github

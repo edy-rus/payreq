@@ -16,6 +16,8 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./
 COPY src ./src
+# Only for creating the table in DynamoDB Local, see deploy/kind.
+COPY scripts ./scripts
 
 # The app runs .ts files directly, so there is no build stage. The files stay
 # owned by root and read-only to the node user that runs them.
