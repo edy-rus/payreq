@@ -84,6 +84,15 @@ kubectl -n payreq rollout status deploy/payreq
 
 The Secret is created by command before the pods, and never committed.
 
+Traces and metrics go to a single Grafana container (`grafana/otel-lgtm`) in its own namespace:
+
+```sh
+kubectl apply -f deploy/kind/otel-lgtm.yaml
+kubectl -n observability port-forward svc/otel-lgtm 3000:3000
+```
+
+Grafana is then at `localhost:3000`, user `admin`, password `admin`. Traces are under Tempo, metrics such as `http_server_request_duration_seconds` under Prometheus.
+
 ### Terraform
 
 `infra/` creates the DynamoDB table in a real AWS account: `tofu init`, then `tofu apply -var region=<region>`. CI checks it with `tofu validate` but does not apply it.
@@ -132,6 +141,13 @@ The Secret is created by command before the pods, and never committed.
 - **Two replicas on a shared store.** With the memory store each pod held its own data, so a request created on one pod was not found on the other. Moving to DynamoDB made the pods stateless. The conditional writes already in the store keep two pods from paying the same request or reusing an idempotency key twice.
 - **DynamoDB Local keeps its data on a volume.** In memory, a restart of the store pod lost the table, and every payreq pod stayed unready until someone recreated it. On a volume the table and its items survive a restart, as they would in real DynamoDB. Tested on kind: a request created before the restart was still there after it, and its idempotency key still worked.
 - **The local table is created by a Job** that runs the same script as local development, so the key schema is not written a third time. The script ships in the image for this, it only runs when `DYNAMODB_ENDPOINT` is set.
+
+### Observability
+
+- **OpenTelemetry is switched on by configuration, not code.** The standard Node package `@opentelemetry/auto-instrumentations-node` is loaded with `NODE_OPTIONS=--import ...` in the kind overlay. Only the `http` and `aws-sdk` instrumentations are enabled, the package loads dozens by default. The base manifests do not set it, so a cluster without a collector sends nothing.
+- **An exception to one rule.** `src/config.ts` is otherwise the only place that reads environment variables. The OpenTelemetry SDK reads its own `OTEL_*` variables. Routing them through `config.ts` would mean writing custom SDK setup code, the worse trade.
+- **Grafana runs in its own namespace.** The `grafana/otel-lgtm` image runs as root, so it cannot run in the `payreq` namespace, which enforces the `restricted` level. It is a local tool, production would send to a managed backend.
+- **Metrics arrive without extra settings.** The SDK exports metrics over OTLP by default, so `OTEL_METRICS_EXPORTER` is not set.
 
 ## How I Would Run It in Production
 

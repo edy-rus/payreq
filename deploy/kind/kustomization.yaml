@@ -15,6 +15,14 @@ configMapGenerator:
       # DynamoDB Local accepts any credentials, the SDK only needs some.
       - AWS_ACCESS_KEY_ID=local
       - AWS_SECRET_ACCESS_KEY=local
+      # OpenTelemetry is switched on by configuration only, see the README.
+      # The SDK reads these itself, not through src/config.ts.
+      - NODE_OPTIONS=--import @opentelemetry/auto-instrumentations-node/register
+      - OTEL_SERVICE_NAME=payreq
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-lgtm.observability:4318
+      # The package loads dozens of instrumentations by default. These two
+      # cover what the service does, with less startup time and noise.
+      - OTEL_NODE_ENABLED_INSTRUMENTATIONS=http,aws-sdk
 images:
   - name: ghcr.io/edy-rus/payreq
     newName: payreq
