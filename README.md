@@ -118,7 +118,7 @@ The Secret is created by command and never committed.
 
 - **Small attack surface over small size.** The final image has no npm, which removed every high and critical finding (all in npm's bundled `tar`). The image is 66 MB compressed and 220 MB unpacked. The Node base layer is 177 MB of that, so there is little left to cut. A distroless base would be another moving part for a small gain.
 - **Runs as the `node` user.** The app files stay owned by root, so the process cannot change its own code.
-- **CI fails on high and critical findings that have a fix.** Findings with no fix are left out, there is nothing to do about them yet.
+- **CI fails on high and critical findings that have a fix** (`ignore-unfixed`). When no patched version exists yet, failing the build would block every deploy, fixes included, until someone else ships a patch. The finding is still in the image though, so it should stay visible (see below).
 - **Actions are pinned to commit SHAs.** A moved or hijacked tag cannot change what runs in CI.
 - **Images go to ghcr.io only from `main`.** Pull requests build and scan but do not push. Each push is tagged with the commit SHA and the branch name.
 
@@ -146,3 +146,5 @@ The Secret is created by command and never committed.
 - Remote Terraform state, and Terraform for the IAM role the service uses.
 - Dependabot or Renovate to keep the pinned actions, the base image and npm packages current.
 - A kind cluster in CI that deploys the manifests and runs a smoke test.
+- A report-only Trivy scan that lists every finding, unfixed ones included, uploaded to the GitHub Security tab without failing the build.
+- A weekly scheduled rebuild and scan, so a fix released for a finding that is unfixed today gets picked up without waiting for the next push.
