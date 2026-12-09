@@ -10,6 +10,7 @@ import {
   currentStatus,
   pay,
   view,
+  voidRequest,
   type CreateInput,
   type Status,
 } from "../domain/payment-request.ts";
@@ -51,10 +52,10 @@ const idSchema = {
 const notFound = (reply: FastifyReply) =>
   reply.code(404).send({ code: "PAYMENT_REQUEST_NOT_FOUND", message: "Payment request not found" });
 
-const invalidTransition = (reply: FastifyReply, status: Status) =>
+const invalidTransition = (reply: FastifyReply, action: string, status: Status) =>
   reply.code(409).send({
     code: "INVALID_STATE_TRANSITION",
-    message: `Cannot pay a payment request that is ${status}`,
+    message: `Cannot ${action} a payment request that is ${status}`,
     status,
   });
 
@@ -92,13 +93,36 @@ export function paymentRequestRoutes(api: FastifyInstance, store: Store, now: ()
 
     const at = now();
     const result = pay(pr, at);
-    if (!result.ok) return invalidTransition(reply, result.status);
+    if (!result.ok) return invalidTransition(reply, "pay", result.status);
 
     // Lost a race with another payment of the same request.
     if (!(await store.update(result.paid, pr.status))) {
       const latest = await store.get(pr.id);
-      return invalidTransition(reply, latest ? currentStatus(latest, at) : pr.status);
+      return invalidTransition(reply, "pay", latest ? currentStatus(latest, at) : pr.status);
     }
     return result.paid;
+  });
+
+  api.post<{ Params: IdParams }>("/payment-requests/:id/void", { schema: idSchema }, async (request, reply) => {
+    const pr = await store.get(request.params.id);
+    if (!pr) return notFound(reply);
+
+    const at = now();
+    const result = voidRequest(pr, at);
+    if (!result.ok && result.code === "VOID_WINDOW_EXCEEDED") {
+      return reply.code(409).send({
+        code: "VOID_WINDOW_EXCEEDED",
+        message: "A payment request can only be voided within 24 hours of creation",
+        status: result.status,
+      });
+    }
+    if (!result.ok) return invalidTransition(reply, "void", result.status);
+
+    // Lost a race with a payment or another void of the same request.
+    if (!(await store.update(result.cancelled, pr.status))) {
+      const latest = await store.get(pr.id);
+      return invalidTransition(reply, "void", latest ? currentStatus(latest, at) : pr.status);
+    }
+    return result.cancelled;
   });
 }

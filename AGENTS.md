@@ -32,7 +32,7 @@ One job per folder, so a person or an agent can review each part on its own.
 ## Rules That Must Hold
 
 - Money is integer cents. Never floats.
-- Only allowed state changes (`new` to `paid`, `new` to `expired`). Anything else returns a clear error code.
+- Only allowed state changes (`new` to `paid`, `new` to `expired`, and `new` or `paid` to `cancelled` within 24 hours of creation). Anything else returns a clear error code.
 - Idempotency: the same key returns the saved response. The same key with a different body is rejected.
 - Every input is validated with a schema at the edge.
 - The API key is compared in constant time. No secrets in code, logs or the repo.

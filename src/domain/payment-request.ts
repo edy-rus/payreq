@@ -5,8 +5,9 @@ export const MAX_VALUE_CENTS = 100_000_000;
 export const MIN_EXPIRY_SECONDS = 1;
 export const MAX_EXPIRY_SECONDS = 7 * 24 * 60 * 60;
 export const DEFAULT_EXPIRY_SECONDS = 60 * 60;
+export const VOID_WINDOW_SECONDS = 24 * 60 * 60;
 
-export type Status = "new" | "paid" | "expired";
+export type Status = "new" | "paid" | "expired" | "cancelled";
 
 export interface PaymentRequest {
   id: string;
@@ -17,6 +18,7 @@ export interface PaymentRequest {
   createdAt: string;
   expiresAt: string;
   paidAt?: string;
+  cancelledAt?: string;
 }
 
 export interface CreateInput {
@@ -64,4 +66,22 @@ export function pay(pr: PaymentRequest, now: Date): PayResult {
     return { ok: false, code: "INVALID_STATE_TRANSITION", status };
   }
   return { ok: true, paid: { ...pr, status: "paid", paidAt: now.toISOString() } };
+}
+
+export type VoidResult =
+  | { ok: true; cancelled: PaymentRequest }
+  | { ok: false; code: "INVALID_STATE_TRANSITION" | "VOID_WINDOW_EXCEEDED"; status: Status };
+
+// Void moves new or paid to cancelled, and only within 24 hours of createdAt.
+// A paid request that is voided would be refunded. This service has no
+// payment backend, so it only records the status.
+export function voidRequest(pr: PaymentRequest, now: Date): VoidResult {
+  const status = currentStatus(pr, now);
+  if (status !== "new" && status !== "paid") {
+    return { ok: false, code: "INVALID_STATE_TRANSITION", status };
+  }
+  if (now.getTime() - Date.parse(pr.createdAt) >= VOID_WINDOW_SECONDS * 1000) {
+    return { ok: false, code: "VOID_WINDOW_EXCEEDED", status };
+  }
+  return { ok: true, cancelled: { ...pr, status: "cancelled", cancelledAt: now.toISOString() } };
 }

@@ -11,6 +11,7 @@ All `/api` routes need an `X-Api-Key` header. Errors come back as `{ "code", "me
 | `POST /api/payment-requests` | Create. Body: `configId`, `value` (integer cents), optional `externalRef`, `expirySeconds`, `idempotencyKey` |
 | `GET /api/payment-requests/{id}` | Read, with the status worked out at read time |
 | `POST /api/payment-requests/{id}/pay` | Mark as `paid`. Only allowed while `new` |
+| `POST /api/payment-requests/{id}/void` | Mark as `cancelled`. Allowed while `new` or `paid`, within 24 hours of creation |
 | `GET /healthz` | Liveness: the process is up. No key needed |
 | `GET /readyz` | Readiness: the store answers. No key needed |
 
@@ -19,7 +20,8 @@ All `/api` routes need an `X-Api-Key` header. Errors come back as `{ "code", "me
 | `VALIDATION_ERROR` | 400 | The body or path does not match the schema |
 | `UNAUTHORIZED` | 401 | Missing or wrong `X-Api-Key` |
 | `PAYMENT_REQUEST_NOT_FOUND` | 404 | Unknown id |
-| `INVALID_STATE_TRANSITION` | 409 | Paying a request that is `paid` or `expired`. The current `status` is in the body |
+| `INVALID_STATE_TRANSITION` | 409 | Paying a request that is not `new`, or voiding one that is `expired` or `cancelled`. The current `status` is in the body |
+| `VOID_WINDOW_EXCEEDED` | 409 | Voiding more than 24 hours after creation |
 | `IDEMPOTENCY_KEY_REUSED` | 409 | The same `idempotencyKey` with a different body |
 | `RATE_LIMIT_EXCEEDED` | 429 | Over the limit for this API key. `Retry-After` says how many seconds to wait |
 | `NOT_READY` | 503 | From `/readyz` when the store does not answer |
@@ -111,6 +113,7 @@ Grafana is then at `localhost:3000`, user `admin`, password `admin`. Traces are 
 - **The request and its key are saved in one step.** The store interface has a single `create` that writes both or neither, so a crash or two concurrent retries cannot leave a request without its key.
 - **Pay is a conditional update.** The store only writes `paid` if the stored status is still `new`, so two concurrent payments cannot both succeed.
 - **The API key is compared in constant time.** Both sides are hashed with SHA-256 and compared with `timingSafeEqual`, so length and content leak nothing through timing. The key is never logged.
+- **Void records the status only.** A void moves `new` or `paid` to `cancelled` within 24 hours of `createdAt`, using the same conditional update as pay, so a pay and a void of the same request cannot both succeed. Voiding a paid request would refund it, but this service has no payment backend, so no money moves. A repeated void returns `409`, the same as a repeated pay. A client that lost its connection reads the request to find out what happened.
 - **Rate limiting per API key, counted in each pod.** `@fastify/rate-limit` with its memory store answers `429` with `RATE_LIMIT_EXCEEDED` and a `Retry-After` header. It covers `/api` only, so probes are never limited. Auth runs first, so a request with a bad key gets `401` and is never counted. Two limits follow from the choices: each pod keeps its own count, so the real limit is about 200 times the replica count, 400 with two pods. And there is one static key today, so "per key" works as one shared limit for every client. An exact limit across pods needs a shared counter such as Redis, one more service to run, not worth it for a limit that only has to stop abuse.
 - **Graceful shutdown.** On `SIGTERM` the server finishes requests in flight before it exits.
 
@@ -163,7 +166,7 @@ Grafana is then at `localhost:3000`, user `admin`, password `admin`. Traces are 
 
 ## What I Would Do With More Time
 
-- Void with its 24 hour window, refunds, line items, currency, and webhooks.
+- Refunds, line items, currency, and webhooks.
 - Return 503 instead of 500 when the store is down, so clients know a retry is safe.
 - An expiry time on idempotency keys (DynamoDB TTL) so the table does not grow forever.
 - Remote Terraform state, and Terraform for the IAM role the service uses.

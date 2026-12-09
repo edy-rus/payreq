@@ -20,6 +20,9 @@ const get = (id: string) =>
 const payFor = (id: string) =>
   app.inject({ method: "POST", url: `/api/payment-requests/${id}/pay`, headers: { "x-api-key": API_KEY } });
 
+const voidFor = (id: string) =>
+  app.inject({ method: "POST", url: `/api/payment-requests/${id}/void`, headers: { "x-api-key": API_KEY } });
+
 describe("health and auth", () => {
   it("answers health checks without a key", async () => {
     const res = await app.inject({ method: "GET", url: "/healthz" });
@@ -135,5 +138,32 @@ describe("pay and expiry", () => {
     const res = await payFor(id);
     expect(res.statusCode).toBe(409);
     expect(res.json()).toMatchObject({ code: "INVALID_STATE_TRANSITION", status: "expired" });
+  });
+});
+
+describe("void", () => {
+  it("voids a paid request once, and it cannot be paid again", async () => {
+    const { id } = (await create({ configId: "cfg", value: 100 })).json();
+    await payFor(id);
+
+    const voided = await voidFor(id);
+    expect(voided.statusCode).toBe(200);
+    expect(voided.json().status).toBe("cancelled");
+    expect((await get(id)).json().status).toBe("cancelled");
+
+    const again = await voidFor(id);
+    expect(again.statusCode).toBe(409);
+    expect(again.json()).toMatchObject({ code: "INVALID_STATE_TRANSITION", status: "cancelled" });
+    expect((await payFor(id)).json()).toMatchObject({ code: "INVALID_STATE_TRANSITION", status: "cancelled" });
+  });
+
+  it("refuses a void after 24 hours", async () => {
+    const { id } = (await create({ configId: "cfg", value: 100 })).json();
+    await payFor(id);
+    clock = new Date(clock.getTime() + 24 * 60 * 60 * 1000);
+
+    const res = await voidFor(id);
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ code: "VOID_WINDOW_EXCEEDED", status: "paid" });
   });
 });
