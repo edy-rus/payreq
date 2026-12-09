@@ -11,7 +11,7 @@
     "dev": "node --watch src/server.ts",
     "lint": "eslint . && tsc",
     "test": "vitest run",
-    "db:create": "node scripts/create-table.ts"
+    "db:create": "node scripts/dev/create-table.ts"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.1187.0",
