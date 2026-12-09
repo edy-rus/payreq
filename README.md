@@ -53,7 +53,7 @@ Checks: `npm run lint` (ESLint and the type check) and `npm test`.
 ### With DynamoDB Local
 
 ```sh
-docker run -d --name dynamodb -p 8000:8000 amazon/dynamodb-local
+docker run -d --name dynamodb -p 8000:8000 amazon/dynamodb-local:3.3.2
 export STORE=dynamodb AWS_REGION=us-east-1 DYNAMODB_ENDPOINT=http://localhost:8000
 export AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local
 npm run db:create
