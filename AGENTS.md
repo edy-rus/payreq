@@ -15,6 +15,13 @@ Stack: Node.js 26 with TypeScript, Fastify, Vitest, ESLint. DynamoDB (DynamoDB L
 - No abstractions for things that exist once. No code for problems nobody has asked about yet.
 - Short functions, clear names. Comments explain why, not what.
 
+## Dev and Production Stay Apart
+
+- Production artifacts (the image, base manifests, Terraform) hold only what production runs.
+- Dev tools, emulators, seed and table scripts and fake credentials live in dev-only places: the overlay, compose files, `scripts/dev/`. They are never copied into the production image.
+- Dev behaviour is switched on by the overlay or environment variables. The base works unchanged against the real services.
+- Anything that must cross needs a written reason in the README.
+
 ## Layout
 
 One job per folder, so a person or an agent can review each part on its own.
