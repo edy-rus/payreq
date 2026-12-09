@@ -146,7 +146,7 @@ Grafana is then at `localhost:3000`, user `admin`, password `admin`. Traces are 
 - **A memory request and limit, no CPU limit.** A CPU limit throttles a Node process without protecting anything else. The memory limit restarts a pod that leaks.
 - **Two replicas on a shared store.** With the memory store each pod held its own data, so a request created on one pod was not found on the other. Moving to DynamoDB made the pods stateless. The conditional writes already in the store keep two pods from paying the same request or reusing an idempotency key twice.
 - **DynamoDB Local keeps its data on a volume.** In memory, a restart of the store pod lost the table, and every payreq pod stayed unready until someone recreated it. On a volume the table and its items survive a restart, as they would in real DynamoDB. Tested on kind: a request created before the restart was still there after it, and its idempotency key still worked.
-- **The local table is created by a Job** that runs the same script as local development, so the key schema is not written a third time. The script ships in the image for this, it only runs when `DYNAMODB_ENDPOINT` is set.
+- **The local table is created by a Job with the AWS CLI image,** so no dev script ships in the production image, which holds only what production runs. Running it again changes nothing. The cost is that the key schema is now written in three places: `infra/main.tf`, the local development script and the Job. It is one string key, and each copy points at `infra/` as the one to follow.
 
 ### Observability
 

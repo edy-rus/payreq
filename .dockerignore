@@ -3,6 +3,7 @@ node_modules
 coverage
 test
 infra
+scripts
 deploy
 .github
 .env*
