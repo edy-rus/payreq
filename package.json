@@ -16,6 +16,7 @@
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.1187.0",
     "@aws-sdk/lib-dynamodb": "^3.1187.0",
+    "@fastify/otel": "^1.0.3",
     "@opentelemetry/auto-instrumentations-node": "^0.84.1",
     "fastify": "^5.12.8"
   },
