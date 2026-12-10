@@ -156,6 +156,48 @@ Grafana is then at `localhost:3000`, user `admin`, password `admin`. Traces are 
 - **Route names come from `@fastify/otel`,** the Fastify team's own plugin, registered in `src/server.ts` with its documented `registerOnInitialization` option. The general package dropped its Fastify instrumentation in March 2026. Without it the metrics could not say which endpoint is slow or failing, and probe checks were counted with real reads. Now every trace and the `http_server_request_duration_seconds` metric carry `http_route`, so `/readyz` and `/healthz` can be filtered out. Without an SDK loaded, as in the tests, the plugin records nothing.
 - **Metrics arrive without extra settings.** The SDK exports metrics over OTLP by default, so `OTEL_METRICS_EXPORTER` is not set.
 
+## Load and Failure Tests
+
+Run on kind on one laptop (12 cores, 15 GB), with two payreq pods and DynamoDB Local. The numbers show where this setup breaks, not what production would do. `scripts/dev/load-test.js` is a k6 script run from the `grafana/k6` container inside the cluster, so traffic reaches both pods through the Service. Each iteration creates, pays and reads a request, three HTTP calls. A create that fails is retried with the same `idempotencyKey`. The rate limit was raised for the tests with `kubectl set env` and removed afterwards.
+
+```sh
+kubectl run k6 -i --rm --restart=Never --image=grafana/k6:1.8.3 \
+  --env=RATE=50 --env=DURATION=30s --env=API_KEY=dev-key -- run - < scripts/dev/load-test.js
+```
+
+### Load
+
+30 seconds at each rate. Rate is iterations a second, so three times as many HTTP calls.
+
+| Rate | DynamoDB Local on its volume | DynamoDB Local in memory |
+|---|---|---|
+| 10 | p95 51 ms, no failures | |
+| 25 | p95 2,368 ms, no failures | p95 7 ms, no failures |
+| 50 | p95 4,309 ms, 48% failed | p95 4 ms, no failures |
+| 100 | 76% failed | p95 4 ms, no failures |
+| 200 | 88% failed | p95 6 ms, no failures |
+| 400 | 93% failed | p95 497 ms, no failures, 1,118 calls a second |
+| 800 | | p95 1,544 ms, 2% failed, both pods restarted |
+
+- **The store breaks first.** On its volume DynamoDB Local answers in about two seconds from 75 calls a second. The SDK keeps 50 connections to it, so calls queue for a connection and fail at the one second connection timeout. In memory the same service carries 1,100 calls a second. Real DynamoDB scales by itself, so this is a limit of the emulator, not of the design.
+- **Overload restarted the pods.** At 800 iterations a second the event loop answered `/healthz` slower than the probe's one second timeout, so Kubernetes restarted both pods while they were busy, which made the overload worse. A longer liveness timeout or a higher failure threshold would leave overload to readiness. Not changed yet.
+
+### Kill a Pod Under Load
+
+90 seconds at 10 iterations a second (2,703 calls). One pod force killed with no grace period, a second one deleted normally 30 seconds later.
+
+- One call failed (0.04%), a pay or read cut off by the kill.
+- No duplicates. A scan of the table found 901 idempotency keys and 901 payment requests, every key pointing at its own request, all 901 `paid`.
+
+### Take the Store Away
+
+Two minutes at 5 iterations a second. DynamoDB Local scaled to 0 at 20 seconds and back to 1 at 60 seconds.
+
+- Both pods went unready 9 to 11 seconds after the store went (two failed checks five seconds apart) and left the Service.
+- No restarts. Liveness kept passing, so nothing looped.
+- Both pods were ready again 4 to 6 seconds after the store came back, with no help. The data was still there, it lives on the volume.
+- Until readiness dropped, calls waited out the one second SDK timeout and returned 500. After that they failed at once. All failures (40% of the calls in the run) fell inside the 40 seconds without a store.
+
 ## How I Would Run It in Production
 
 - **Rollouts.** CI builds and scans an image per commit. Deploys pin the `sha-` tag, never `main`, through a GitOps tool such as Argo CD, so the cluster always matches the repo and a rollback is a revert.
