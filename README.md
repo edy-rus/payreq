@@ -171,16 +171,17 @@ kubectl run k6 -i --rm --restart=Never --image=grafana/k6:1.8.3 \
 
 | Rate | DynamoDB Local on its volume | DynamoDB Local in memory |
 |---|---|---|
-| 10 | p95 51 ms, no failures | |
+| 10 (10 seconds) | p95 51 ms, no failures | |
 | 25 | p95 2,368 ms, no failures | p95 7 ms, no failures |
 | 50 | p95 4,309 ms, 48% failed | p95 4 ms, no failures |
 | 100 | 76% failed | p95 4 ms, no failures |
 | 200 | 88% failed | p95 6 ms, no failures |
 | 400 | 93% failed | p95 497 ms, no failures, 1,118 calls a second |
-| 800 | | p95 1,544 ms, 2% failed, both pods restarted |
+| 800 | | p95 1,544 ms, 2% failed |
+| 1,600 | | p95 1,256 ms, 2% failed. Both pods restarted twice during the 800 and 1,600 runs |
 
 - **The store breaks first.** On its volume DynamoDB Local answers in about two seconds from 75 calls a second. The SDK keeps 50 connections to it, so calls queue for a connection and fail at the one second connection timeout. In memory the same service carries 1,100 calls a second. Real DynamoDB scales by itself, so this is a limit of the emulator, not of the design.
-- **Overload restarted the pods.** At 800 iterations a second the event loop answered `/healthz` slower than the probe's one second timeout, so Kubernetes restarted both pods while they were busy, which made the overload worse. A longer liveness timeout or a higher failure threshold would leave overload to readiness. Not changed yet.
+- **Overload restarted the pods.** At 800 and 1,600 iterations a second the event loop answered `/healthz` slower than the probe's one second timeout, so Kubernetes restarted both pods while they were busy, which made the overload worse. A longer liveness timeout or a higher failure threshold would leave overload to readiness. Not changed yet.
 
 ### Kill a Pod Under Load
 
