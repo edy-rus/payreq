@@ -2,6 +2,8 @@
 
 A small payment requests API. The code stays thin on purpose, most of the effort goes into running it well.
 
+For the story of why it is built this way, see [Payreq - A Payment Requests API Built and Tested in Four Hours](https://edy.tarbide.com/projects/payment-requests-api-in-four-hours/).
+
 ## The API
 
 All `/api` routes need an `X-Api-Key` header. Errors come back as `{ "code", "message" }`.
