@@ -190,7 +190,9 @@ kubectl run k6 -i --rm --restart=Never --image=grafana/k6:1.8.3 \
   | 1,600 a second | 2% failed | 0.14% failed |
   | Restarts over both runs | both pods, twice each | one pod, once |
 
-  Better, not solved. The pods accept every connection, so under unbounded load the queue grows (the slowest call waited 30 seconds) and `/healthz` waits in the same queue. Shedding load early, with a fast `503`, is the fix for that.
+  Better, not solved. Measured during a 1,600 run, each pod used about 1.5 cores, its main thread fully busy, with 30 to 260 connections waiting in the kernel's accept queue. A probe connection waits at the back of that queue, so `/healthz` never reached Node before the kill. Each pod tops out at about 500 calls a second on this laptop.
+
+  Load shedding with `@fastify/under-pressure` on event loop delay was tried and dropped. It made no difference, because the waiting happens in the kernel queue, where the event loop delay does not show it. The answer here is capacity, not more code: the rate limit keeps any one client well below that ceiling, and in production a HorizontalPodAutoscaler adds pods before they reach it. Serving the probes on their own port would stop them queueing behind traffic, at the cost of a second listener.
 
 ### Kill a Pod Under Load
 
