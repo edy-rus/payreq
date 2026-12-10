@@ -140,6 +140,7 @@ Grafana is then at `localhost:3000`, user `admin`, password `admin`. Traces are 
 
 ### Kubernetes
 
+- **Liveness waits three seconds, three times.** It should only restart a process that is stuck. The load test showed the one second default restarting pods that were only busy, see Load and Failure Tests.
 - **Separate liveness and readiness.** Liveness only checks the process. Readiness also checks the store, so a database outage takes pods out of the Service instead of restarting them in a loop.
 - **Rolling updates drop nothing.** `maxUnavailable: 0`, a five second `preStop` sleep so the Service stops sending traffic before `SIGTERM`, and graceful shutdown in the app. Tested on kind: 607 requests during a rolling restart, none failed.
 - **Restricted pod security.** The namespace enforces the `restricted` level. The pod runs as a non-root user with a read-only root filesystem, no capabilities and no service account token.
@@ -181,7 +182,15 @@ kubectl run k6 -i --rm --restart=Never --image=grafana/k6:1.8.3 \
 | 1,600 | | p95 1,256 ms, 2% failed. Both pods restarted twice during the 800 and 1,600 runs |
 
 - **The store breaks first.** On its volume DynamoDB Local answers in about two seconds from 75 calls a second. The SDK keeps 50 connections to it, so calls queue for a connection and fail at the one second connection timeout. In memory the same service carries 1,100 calls a second. Real DynamoDB scales by itself, so this is a limit of the emulator, not of the design.
-- **Overload restarted the pods.** At 800 and 1,600 iterations a second the event loop answered `/healthz` slower than the probe's one second timeout, so Kubernetes restarted both pods while they were busy, which made the overload worse. A longer liveness timeout or a higher failure threshold would leave overload to readiness. Not changed yet.
+- **Overload restarted the pods, and the probe was the cause.** At 800 and 1,600 iterations a second the event loop answered `/healthz` slower than the probe's one second default timeout, so Kubernetes restarted both pods while they were busy, which made the overload worse. The liveness probe now waits three seconds, three times. The same two runs again:
+
+  | | Liveness timeout 1 s | Liveness timeout 3 s |
+  |---|---|---|
+  | 800 a second | 2% failed | no failures, no restarts |
+  | 1,600 a second | 2% failed | 0.14% failed |
+  | Restarts over both runs | both pods, twice each | one pod, once |
+
+  Better, not solved. The pods accept every connection, so under unbounded load the queue grows (the slowest call waited 30 seconds) and `/healthz` waits in the same queue. Shedding load early, with a fast `503`, is the fix for that.
 
 ### Kill a Pod Under Load
 

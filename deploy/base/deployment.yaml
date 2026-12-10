@@ -49,11 +49,16 @@ spec:
               port: http
             periodSeconds: 5
             failureThreshold: 2
+          # Liveness only restarts a process that is stuck. A pod that is slow
+          # because it is overloaded must not be restarted, that turns an
+          # overload into an outage. The load test showed the one second
+          # default doing exactly that, so it gets three seconds, three times.
           livenessProbe:
             httpGet:
               path: /healthz
               port: http
             periodSeconds: 10
+            timeoutSeconds: 3
             failureThreshold: 3
           # Gives the Service time to stop sending traffic before SIGTERM.
           lifecycle:
